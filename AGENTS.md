@@ -44,9 +44,11 @@ docs/issues.md; issue numbers (#N) in code TODOs refer to it.
 - internal/gitx — git plumbing; internal/sshsig — SSH signature parsing and
   touch/PIN flag checks
 - internal/change/changetest — test-only fakes (git repos, signatures, gittuf)
-- internal/policy — package docs only, to implement
+- internal/policy — shipgate init: propose / sign / apply (#8)
 - policies/default — draft policy pack (schema not final, #9)
-- deploy/helm/shipgate — webhook chart skeleton (#16)
+- deploy/helm/shipgate — webhook chart: cert-manager TLS, mirror, credentials (#16)
+- Dockerfile, .goreleaser.yaml, .github/workflows/release.yml — image with
+  git, ssh-keygen and gittuf (pinned by SHA-256); releases with provenance (#1)
 - test/e2e — "stolen token" demo plan (#18)
 
 ## Working on it

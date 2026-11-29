@@ -2,23 +2,26 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
   name: {{ .Release.Name }}
-  {{- with .Values.certManager.issuer }}
+  {{- if .Values.certManager.enabled }}
   annotations:
-    cert-manager.io/inject-ca-from: {{ $.Release.Namespace }}/{{ $.Release.Name }}-tls
+    cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/{{ .Release.Name }}-tls
   {{- end }}
 webhooks:
   - name: verify.shipgate.dev
     admissionReviewVersions: ["v1"]
     sideEffects: None
-    timeoutSeconds: 10
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds }}
     # Audit mode must never block the cluster if shipgate is down.
-    # In enforce mode, fail closed. TODO(#16): document break-glass first.
+    # In enforce mode, fail closed; break-glass is planned after v0.1.
     failurePolicy: {{ if .Values.enforce }}Fail{{ else }}Ignore{{ end }}
     clientConfig:
       service:
         name: {{ .Release.Name }}
         namespace: {{ .Release.Namespace }}
         path: /validate
+      {{- if and (not .Values.certManager.enabled) .Values.caBundle }}
+      caBundle: {{ .Values.caBundle }}
+      {{- end }}
     namespaceSelector:
       matchExpressions:
         - key: kubernetes.io/metadata.name

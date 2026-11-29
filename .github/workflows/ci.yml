@@ -8,11 +8,31 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # TODO(#1): pin actions to full commit SHAs.
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with: { go-version-file: go.mod }
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./cmd/shipgate
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build image and check its tools
+        run: |
+          docker build -t shipgate:ci .
+          docker run --rm shipgate:ci version
+          docker run --rm --read-only --tmpfs /tmp --entrypoint sh shipgate:ci -c \
+            'gittuf version && git --version && cd /tmp && ssh-keygen -q -t ed25519 -N "" -f k && echo hi > m && ssh-keygen -Y sign -n git -f k m && ssh-keygen -Y check-novalidate -n git -s m.sig < m'
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # helm is preinstalled on GitHub-hosted Ubuntu runners.
+      - run: helm lint deploy/helm/shipgate --set image.tag=ci --set 'repos[0]=github.com/acme/app'

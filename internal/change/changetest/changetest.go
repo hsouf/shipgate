@@ -237,14 +237,15 @@ func (e *Env) WriteApproval(target, base, tree string, signers ...Person) {
 
 func (e *Env) writeApproval(target, base, pathTree, claimedTree string, signers ...Person) {
 	e.T.Helper()
+	// Same encoding as gittuf v0.18 (see change/testdata/gittuf-approval.json).
 	st := map[string]any{
-		"_type":         "https://in-toto.io/Statement/v1",
-		"subject":       []any{map[string]any{"digest": map[string]string{"gitTree": claimedTree}}},
-		"predicateType": gittufx.ReferenceAuthorizationPredicate,
-		"predicate":     map[string]string{"targetRef": target, "fromID": base, "targetID": claimedTree},
+		"type":           "https://in-toto.io/Statement/v1",
+		"subject":        []any{map[string]any{"digest": map[string]string{"gitTree": claimedTree}}},
+		"predicate_type": gittufx.ReferenceAuthorizationPredicate,
+		"predicate":      map[string]string{"targetRef": target, "fromID": base, "targetID": claimedTree},
 	}
 	payload, _ := json.Marshal(st)
-	const pt = "application/vnd.in-toto+json"
+	const pt = "application/vnd.gittuf+json"
 	pae := change.PAE(pt, payload)
 	p := gittufx.ReferenceAuthorizationPath(target, base, pathTree)
 
@@ -410,5 +411,18 @@ func (e *Env) appendRSLEntry(signer Person, msg string) string {
 	}
 	c := e.CommitTree(signer, e.Tree("", nil), parents, msg)
 	e.Run("update-ref", gittufx.RSLRef, c)
+	return c
+}
+
+// AdvanceRef appends an empty unsigned commit to ref and returns it.
+func (e *Env) AdvanceRef(ref, msg string) string {
+	e.T.Helper()
+	prev := e.Run("for-each-ref", "--format=%(objectname)", ref)
+	var parents []string
+	if prev != "" {
+		parents = []string{prev}
+	}
+	c := e.CommitTree(Person{}, e.Tree("", nil), parents, msg)
+	e.Run("update-ref", ref, c)
 	return c
 }

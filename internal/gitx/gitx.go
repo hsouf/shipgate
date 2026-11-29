@@ -236,3 +236,46 @@ func Subject(raw []byte) string {
 	line, _, _ := bytes.Cut(msg, []byte("\n"))
 	return string(line)
 }
+
+// Snapshot records every ref under the given prefixes, for rollback.
+func (r *Repo) Snapshot(ctx context.Context, prefixes ...string) (map[string]string, error) {
+	out, err := r.Output(ctx, append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, prefixes...)...)
+	if err != nil {
+		return nil, err
+	}
+	snap := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if name, id, ok := strings.Cut(line, " "); ok {
+			snap[name] = id
+		}
+	}
+	return snap, nil
+}
+
+// Restore puts refs under prefixes back to snap: refs created since are
+// deleted, changed ones reset.
+func (r *Repo) Restore(ctx context.Context, snap map[string]string, prefixes ...string) error {
+	now, err := r.Snapshot(ctx, prefixes...)
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for ref, id := range now {
+		if _, ok := snap[ref]; !ok {
+			if err := r.SetRef(ctx, ref, "", id); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
+	for ref, id := range snap {
+		if now[ref] != id {
+			if _, err := r.Output(ctx, "update-ref", ref, id); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}

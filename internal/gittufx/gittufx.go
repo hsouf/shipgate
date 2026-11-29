@@ -35,8 +35,10 @@ func (NotImplemented) CommitVerifiedOnRef(context.Context, string, string, strin
 // Refs and layout used by gittuf v0.18. shipgate reads them with plain git so
 // it can check approvals independently of the gittuf binary.
 const (
-	RSLRef          = "refs/gittuf/reference-state-log"
-	AttestationsRef = "refs/gittuf/attestations"
+	RSLRef           = "refs/gittuf/reference-state-log"
+	AttestationsRef  = "refs/gittuf/attestations"
+	PolicyRef        = "refs/gittuf/policy"
+	PolicyStagingRef = "refs/gittuf/policy-staging"
 	// SigNamespace is the SSHSIG namespace gittuf uses for DSSE signatures.
 	SigNamespace = "git"
 	// ReferenceAuthorizationPredicate is the in-toto predicate type of the
@@ -83,6 +85,31 @@ func (c *CLI) stderr() io.Writer {
 		return c.Stderr
 	}
 	return os.Stderr
+}
+
+// Run runs any gittuf command with the user's terminal attached.
+func (c *CLI) Run(ctx context.Context, args ...string) error {
+	return c.run(ctx, args...)
+}
+
+// Output runs a gittuf command and returns its stdout. Stderr still goes to
+// the user.
+func (c *CLI) Output(ctx context.Context, args ...string) ([]byte, error) {
+	bin := c.Bin
+	if bin == "" {
+		var err error
+		if bin, err = exec.LookPath("gittuf"); err != nil {
+			return nil, errors.New("gittuf not found in PATH; install it from https://gittuf.dev")
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = c.Dir
+	cmd.Stderr = c.stderr()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("gittuf %s: %w", strings.Join(args, " "), err)
+	}
+	return out, nil
 }
 
 // Sync reconciles the local RSL with remote.

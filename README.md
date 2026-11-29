@@ -9,9 +9,9 @@ change was signed with a **physical security key**, approved by a **second
 enrolled person**, and verified at deploy time against a policy that lives
 **outside the code forge**.
 
-> Status: **pre-alpha.** The full path is implemented: `approve`, `merge`,
-> image provenance, repo mirror and deploy-time verification. It has not yet
-> been run end to end with real hardware keys and a real cluster, so keep the
+> Status: **pre-alpha.** Everything in v0.1 is implemented, and every gittuf
+> step has been run against gittuf v0.18 with software keys. It has not yet
+> been run end to end with hardware keys and a real cluster, so keep the
 > webhook in audit mode. Everything fails closed. See
 > [docs/issues.md](docs/issues.md) for the v0.1 plan.
 
@@ -43,11 +43,8 @@ provenance). It is an opinionated layer on top of them, not a replacement.
 
 ## How approval works
 
-> `shipgate approve` and `shipgate merge` are implemented (#10–#12 in
-> [docs/issues.md](docs/issues.md#m3-approve-and-merge)) but not yet tested
-> against a real gittuf repo and hardware keys. They need the
-> [gittuf](https://gittuf.dev) CLI and a repo with gittuf policy; `shipgate init`
-> (#8) isn't implemented, so set the policy up with gittuf directly for now.
+> Needs the [gittuf](https://gittuf.dev) CLI and a repo set up with
+> `shipgate init` (see [Get started](#get-started)).
 
 ```sh
 # author
@@ -92,21 +89,23 @@ Read this before deploying it.
 
 See [docs/threat-model.md](docs/threat-model.md).
 
-## Quick look
+## Get started
 
 ```sh
-make build
-./bin/shipgate                                   # list commands
-./bin/shipgate enroll --dry-run --comment you@example.com
-# is this commit on main, merged with shipgate approve + merge?
-./bin/shipgate verify --repo github.com/acme/app --commit <full sha>
-# image built by GitHub Actions with actions/attest-build-provenance
-./bin/shipgate verify --repo github.com/acme/app --image ghcr.io/acme/app@sha256:...
+shipgate enroll --comment you@example.com          # each person: hardware key + git signing
+shipgate init propose --person alice=alice.pub --person bob=bob.pub   # one person
+shipgate init sign                                  # the other person reviews and co-signs
+shipgate init apply                                 # turns the gate on for main
+helm install shipgate oci://ghcr.io/hsouf/charts/shipgate \
+  --namespace shipgate-system --create-namespace --set 'repos[0]=github.com/acme/app'
 ```
+
+The full walkthrough, including building images with provenance, is in
+[docs/getting-started.md](docs/getting-started.md).
 
 ## Roadmap
 
-- **v0.1:** enroll, init (policy pack), approve, merge, verify, admission webhook in audit mode, "stolen token" e2e demo.
+- **v0.1:** enroll, init, approve, merge, verify, admission webhook in audit mode (done, untested with hardware); "stolen token" e2e demo (#18).
 - **Later:** break-glass, merge bot with HSM key, Argo CD / Flux plugins, eBPF egress allowlist, GitHub audit-log detection.
 
 ## Contributing

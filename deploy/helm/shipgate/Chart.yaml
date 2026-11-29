@@ -2,5 +2,8 @@ apiVersion: v2
 name: shipgate
 description: Deploy gate admission webhook — hardware-signed, independently verified deploys
 type: application
-version: 0.0.1
+home: https://github.com/hsouf/shipgate
+sources: ["https://github.com/hsouf/shipgate"]
+# The release workflow sets version and appVersion from the git tag.
+version: 0.0.0-dev
 appVersion: "dev"

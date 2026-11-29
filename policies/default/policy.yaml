@@ -1,5 +1,6 @@
 # shipgate default policy pack — DRAFT. Schema is not final (#9).
-# `shipgate init` (#8) translates this into gittuf root + targets policy.
+# Not read yet: `shipgate init` (#8) takes the same settings as flags
+# (--person, --root-threshold, --approvals, --branch). Loading this file is #9.
 version: 0
 
 root:

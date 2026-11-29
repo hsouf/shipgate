@@ -4,8 +4,10 @@
 // Audit mode (default) always admits and logs would-deny decisions, so teams
 // can find every deploy path before blocking anything. --enforce denies.
 //
-// TODO(#16): Helm chart polish, cert management, latency budget + timeouts,
-// caching of decisions per digest.
+// Latency: each AdmissionReview gets RequestTimeout (default 8s, below the
+// 10s webhook timeout in the Helm chart); images not decided by then are
+// denied. Decisions for digest-pinned images are cached (allows for
+// AllowTTL, denies for DenyTTL), so a rollout of many pods verifies once.
 package webhook
 
 import (
@@ -27,6 +29,11 @@ type Config struct {
 	TLSCertFile string
 	TLSKeyFile  string
 	Enforce     bool
+	// RequestTimeout bounds the work for one AdmissionReview. Default 8s.
+	RequestTimeout time.Duration
+	// AllowTTL and DenyTTL bound how long decisions are cached per image
+	// digest. Defaults 5m and 30s; negative disables caching.
+	AllowTTL, DenyTTL time.Duration
 }
 
 // Verifier is the subset of gate.Verifier the webhook needs.
@@ -43,7 +50,16 @@ type Server struct {
 
 // NewServer builds a Server.
 func NewServer(cfg Config, v Verifier, a *audit.Logger) *Server {
-	return &Server{cfg: cfg, v: v, audit: a}
+	if cfg.RequestTimeout == 0 {
+		cfg.RequestTimeout = 8 * time.Second
+	}
+	if cfg.AllowTTL == 0 {
+		cfg.AllowTTL = 5 * time.Minute
+	}
+	if cfg.DenyTTL == 0 {
+		cfg.DenyTTL = 30 * time.Second
+	}
+	return &Server{cfg: cfg, v: newCache(v, cfg.AllowTTL, cfg.DenyTTL), audit: a}
 }
 
 // Handler returns the HTTP handler (exposed for tests).
@@ -90,9 +106,11 @@ func (s *Server) validate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
+	defer cancel()
 	decisions := make([]gate.Decision, 0, len(images))
 	for _, img := range images {
-		decisions = append(decisions, s.v.Verify(r.Context(), gate.Request{Image: img}))
+		decisions = append(decisions, s.v.Verify(ctx, gate.Request{Image: img}))
 	}
 	s.respond(w, review, s.decide(resp, req.UID, decisions))
 }

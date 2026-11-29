@@ -1,14 +1,17 @@
 image:
-  repository: ghcr.io/hsouf/shipgate   # TODO(#1): publish image
-  digest: ""                               # always deploy shipgate itself by digest
+  repository: ghcr.io/hsouf/shipgate
+  # Released charts pin the image by digest. Set one of digest or tag.
+  digest: ""
+  tag: ""
   pullPolicy: IfNotPresent
+
+replicas: 2
 
 # Audit mode admits everything and logs would-deny decisions. Flip only after
 # reviewing a couple of weeks of audit events.
 enforce: false
 
 # Source repositories whose commits may be deployed, as ID or ID=URL.
-# Private repos need read credentials for git in the pod (TODO #16).
 repos: []
 #  - github.com/acme/app
 
@@ -22,8 +25,8 @@ mirror:
   # miss a key revocation; leave false unless you accept that.
   allowStale: false
 
-# Which CI builds are trusted to produce deployable images (#13). Images
-# need Sigstore build provenance in the registry, e.g. from
+# Which CI builds are trusted to produce deployable images. Images need
+# Sigstore build provenance in the registry, e.g. from
 # actions/attest-build-provenance with push-to-registry: true.
 provenance:
   # CI events allowed to build deployable images.
@@ -32,14 +35,34 @@ provenance:
   # generator. Workflows in the source repo itself are always allowed.
   signers: []
   allowSelfHostedRunners: false
-  # For GitHub private repos (GitHub's Sigstore instance): mount its trusted
-  # root and disable the transparency-log requirement.
+  # For GitHub private repos (GitHub's Sigstore instance): path to a mounted
+  # trusted root, and disable the transparency-log requirement.
   trustedRootFile: ""
   noTransparencyLog: false
 
-# cert-manager issuer used to mint the webhook serving cert (TODO #16).
+webhook:
+  # Kubernetes gives up on the webhook after this. shipgate answers within
+  # requestTimeout, so keep it a couple of seconds lower.
+  timeoutSeconds: 10
+  requestTimeout: 8s
+  cacheAllowTTL: 5m
+  cacheDenyTTL: 30s
+
+# Serving certificate for the webhook. With cert-manager installed, a
+# self-signed CA is created and injected into the webhook configuration.
+# Without it, create a TLS secret named <release>-tls and set caBundle.
 certManager:
-  issuer: ""
+  enabled: true
+caBundle: ""
+
+# Optional secrets for private sources.
+credentials:
+  # kubernetes.io/dockerconfigjson secret to read provenance from private
+  # registries.
+  registrySecret: ""
+  # Secret with a `.git-credentials` key (git credential-store format) to
+  # mirror private repositories.
+  gitSecret: ""
 
 # Namespaces never sent to the webhook (avoid locking yourself out).
 excludedNamespaces:
@@ -47,5 +70,5 @@ excludedNamespaces:
   - shipgate-system
 
 resources:
-  requests: { cpu: 50m, memory: 64Mi }
-  limits: { memory: 256Mi }
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 512Mi }

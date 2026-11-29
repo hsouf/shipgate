@@ -23,6 +23,7 @@ import (
 	"github.com/hsouf/shipgate/internal/gitx"
 	"github.com/hsouf/shipgate/internal/merge"
 	"github.com/hsouf/shipgate/internal/mirror"
+	"github.com/hsouf/shipgate/internal/policy"
 	"github.com/hsouf/shipgate/internal/provenance"
 	"github.com/hsouf/shipgate/internal/rslcheck"
 	"github.com/hsouf/shipgate/internal/version"
@@ -39,7 +40,7 @@ type command struct {
 var commands = map[string]command{
 	"version":       {"Print version information", runVersion},
 	"enroll":        {"Generate a hardware-backed signing key and configure git (#5-#7)", runEnroll},
-	"init":          {"Bootstrap gittuf root of trust and the default policy pack (#8, #9)", notImplemented("#8")},
+	"init":          {"Set up gittuf trust and the branch policy: propose, sign, apply (#8)", runInit},
 	"approve":       {"Hardware-signed approval bound to the exact tree (#10, #11)", runApprove},
 	"merge":         {"Merge locally, sign, record RSL entry and push (#12)", runMerge},
 	"verify":        {"Decide whether an image may be deployed (#13-#15)", runVerify},
@@ -72,12 +73,6 @@ func usage(w io.Writer) {
 		fmt.Fprintf(w, "  %-14s %s\n", n, commands[n].summary)
 	}
 	fmt.Fprintln(w, "\nRun 'shipgate <command> -h' for command flags.")
-}
-
-func notImplemented(issue string) func(context.Context, []string, io.Writer, io.Writer) error {
-	return func(context.Context, []string, io.Writer, io.Writer) error {
-		return fmt.Errorf("not implemented yet: see %s in docs/issues.md", issue)
-	}
 }
 
 func runVersion(_ context.Context, _ []string, stdout, _ io.Writer) error {
@@ -138,6 +133,66 @@ func branchCommand(name string, args []string, stdout, stderr io.Writer) (branch
 		Out:      stdout,
 	}
 	return branch, *intoFlag, env, nil
+}
+
+func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	usage := func() {
+		fmt.Fprint(stderr, `Usage:
+  shipgate init propose --person ID=key.pub [--person ...] [flags]   (one root holder)
+  shipgate init sign [flags]                                         (each other root holder)
+  shipgate init apply [flags]                                        (the proposer, once enough signed)
+`)
+	}
+	if len(args) == 0 {
+		usage()
+		return errUsage
+	}
+	step := args[0]
+	fs := flag.NewFlagSet("init "+step, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	branch := fs.String("branch", "main", "protected branch")
+	remote := fs.String("remote", "origin", "git remote to push to")
+	gittufBin := fs.String("gittuf", "", "path to the gittuf binary (default: look up in PATH)")
+	var people stringList
+	rootThreshold := new(int)
+	approvals := new(int)
+	if step == "propose" {
+		fs.Var(&people, "person", "person to enrol, as ID=path/to/security-key.pub; repeat for each (include yourself)")
+		fs.IntVar(rootThreshold, "root-threshold", 2, "signatures needed to change the trust root or policy")
+		fs.IntVar(approvals, "approvals", 2, "distinct people needed for every change to the branch")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return errUsage
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	env := policy.Env{
+		Git:      &gitx.Repo{Dir: dir, Stderr: stderr},
+		Gittuf:   &gittufx.CLI{Bin: *gittufBin, Dir: dir, Stderr: stderr},
+		Verifier: change.HardwareVerifier{},
+		Remote:   *remote,
+		Out:      stdout,
+	}
+	switch step {
+	case "propose":
+		o := policy.ProposeOptions{Branch: *branch, RootThreshold: *rootThreshold, Approvals: *approvals}
+		for _, spec := range people {
+			p, err := policy.ParsePerson(spec)
+			if err != nil {
+				return err
+			}
+			o.People = append(o.People, p)
+		}
+		return policy.Propose(ctx, env, o)
+	case "sign":
+		return policy.Sign(ctx, env, *branch)
+	case "apply":
+		return policy.Apply(ctx, env, *branch)
+	}
+	usage()
+	return errUsage
 }
 
 func runApprove(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -349,6 +404,9 @@ func runWebhookServe(ctx context.Context, args []string, _, stderr io.Writer) er
 	fs.StringVar(&cfg.TLSCertFile, "tls-cert", "", "TLS certificate file (required by Kubernetes)")
 	fs.StringVar(&cfg.TLSKeyFile, "tls-key", "", "TLS key file")
 	fs.BoolVar(&cfg.Enforce, "enforce", false, "deny requests that fail verification (default: audit only)")
+	fs.DurationVar(&cfg.RequestTimeout, "request-timeout", 8*time.Second, "time budget per admission request; keep below the webhook timeout")
+	fs.DurationVar(&cfg.AllowTTL, "cache-allow-ttl", 5*time.Minute, "how long an allow is cached per image digest")
+	fs.DurationVar(&cfg.DenyTTL, "cache-deny-ttl", 30*time.Second, "how long a deny is cached per image digest")
 	var gf gateFlags
 	gf.register(fs)
 	if err := fs.Parse(args); err != nil {

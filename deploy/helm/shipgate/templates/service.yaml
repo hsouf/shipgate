@@ -3,5 +3,5 @@ kind: Service
 metadata:
   name: {{ .Release.Name }}
 spec:
-  selector: { app.kubernetes.io/name: shipgate }
+  selector: { app.kubernetes.io/name: shipgate, app.kubernetes.io/instance: {{ .Release.Name }} }
   ports: [{ port: 443, targetPort: https, name: https }]

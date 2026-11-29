@@ -108,20 +108,31 @@ func Prepare(ctx context.Context, env Env, targetRef, featureRef string) (*Chang
 	if err := env.Gittuf.Sync(ctx, env.Remote); err != nil {
 		return nil, fmt.Errorf("syncing gittuf metadata from %s: %w", env.Remote, err)
 	}
-	tracking := func(ref string) string {
-		return "refs/remotes/" + env.Remote + "/" + strings.TrimPrefix(ref, "refs/heads/")
-	}
-	if err := env.Git.Fetch(ctx, env.Remote,
-		"+"+targetRef+":"+tracking(targetRef),
-		"+"+featureRef+":"+tracking(featureRef)); err != nil {
+	if err := FetchBranches(ctx, env.Git, env.Remote, targetRef, featureRef); err != nil {
 		return nil, err
 	}
-	for _, ref := range []string{targetRef, featureRef} {
-		if err := matchRemote(ctx, env.Git, ref, tracking(ref)); err != nil {
-			return nil, err
+	return Inspect(ctx, env, targetRef, featureRef)
+}
+
+// FetchBranches fetches refs from remote and requires each local branch to
+// equal the remote one, creating it when missing.
+func FetchBranches(ctx context.Context, g *gitx.Repo, remote string, refs ...string) error {
+	tracking := func(ref string) string {
+		return "refs/remotes/" + remote + "/" + strings.TrimPrefix(ref, "refs/heads/")
+	}
+	specs := make([]string, len(refs))
+	for i, ref := range refs {
+		specs[i] = "+" + ref + ":" + tracking(ref)
+	}
+	if err := g.Fetch(ctx, remote, specs...); err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := matchRemote(ctx, g, ref, tracking(ref)); err != nil {
+			return err
 		}
 	}
-	return Inspect(ctx, env, targetRef, featureRef)
+	return nil
 }
 
 // matchRemote makes sure the local branch is exactly the remote one, creating
@@ -222,16 +233,23 @@ func Approvals(ctx context.Context, env Env, c *Change) (approvers []Signer, rej
 	if err != nil {
 		return nil, nil, err
 	}
+	return VerifyEnvelope(ctx, env.Verifier, blob, c)
+}
+
+// VerifyEnvelope checks a gittuf approval envelope for the change and
+// returns its verified signers. Signatures that fail verification are
+// skipped and described in rejected.
+func VerifyEnvelope(ctx context.Context, v Verifier, blob []byte, c *Change) (approvers []Signer, rejected []string, err error) {
 	var envl envelope
 	if err := json.Unmarshal(blob, &envl); err != nil {
-		return nil, nil, fmt.Errorf("approval at %s: %w", p, err)
+		return nil, nil, fmt.Errorf("approval for %.12s: %w", c.Tree, err)
 	}
 	payload, err := b64(envl.Payload)
 	if err != nil {
-		return nil, nil, fmt.Errorf("approval at %s: payload: %w", p, err)
+		return nil, nil, fmt.Errorf("approval for %.12s: payload: %w", c.Tree, err)
 	}
 	if err := checkStatement(envl.PayloadType, payload, c); err != nil {
-		return nil, nil, fmt.Errorf("approval at %s: %w", p, err)
+		return nil, nil, fmt.Errorf("approval for %.12s: %w", c.Tree, err)
 	}
 	pae := PAE(envl.PayloadType, payload)
 	seen := map[string]bool{}
@@ -241,7 +259,7 @@ func Approvals(ctx context.Context, env Env, c *Change) (approvers []Signer, rej
 			rejected = append(rejected, fmt.Sprintf("key %s: %v", s.KeyID, err))
 			continue
 		}
-		signer, err := env.Verifier.Verify(ctx, pae, sig, gittufx.SigNamespace)
+		signer, err := v.Verify(ctx, pae, sig, gittufx.SigNamespace)
 		if err != nil {
 			rejected = append(rejected, fmt.Sprintf("key %s: %v", s.KeyID, err))
 			continue
@@ -276,20 +294,27 @@ type envelope struct {
 	} `json:"signatures"`
 }
 
+// statement accepts both encodings of an in-toto statement: gittuf v0.18
+// writes protobuf field names ("type", "predicate_type"), the in-toto JSON
+// spec uses "_type" and "predicateType".
 type statement struct {
 	Type    string `json:"_type"`
+	TypePB  string `json:"type"`
 	Subject []struct {
 		Digest map[string]string `json:"digest"`
 	} `json:"subject"`
-	PredicateType string `json:"predicateType"`
-	Predicate     struct {
+	PredicateType   string `json:"predicateType"`
+	PredicateTypePB string `json:"predicate_type"`
+	Predicate       struct {
 		TargetRef string `json:"targetRef"`
 		FromID    string `json:"fromID"`
 		TargetID  string `json:"targetID"`
 	} `json:"predicate"`
 }
 
+// Payload types gittuf may use for DSSE envelopes.
 const (
+	gittufPayloadType = "application/vnd.gittuf+json"
 	inTotoPayloadType = "application/vnd.in-toto+json"
 	inTotoStatementV1 = "https://in-toto.io/Statement/v1"
 )
@@ -297,25 +322,33 @@ const (
 // checkStatement makes sure the signed payload says what its storage path
 // claims, so a signature can't be moved to approve a different tree.
 func checkStatement(payloadType string, payload []byte, c *Change) error {
-	if payloadType != inTotoPayloadType {
+	if payloadType != gittufPayloadType && payloadType != inTotoPayloadType {
 		return fmt.Errorf("unexpected payload type %q", payloadType)
 	}
 	var st statement
 	if err := json.Unmarshal(payload, &st); err != nil {
 		return err
 	}
+	stType, predType := firstNonEmpty(st.Type, st.TypePB), firstNonEmpty(st.PredicateType, st.PredicateTypePB)
 	pr := st.Predicate
 	switch {
-	case st.Type != inTotoStatementV1:
-		return fmt.Errorf("unexpected statement type %q", st.Type)
-	case st.PredicateType != gittufx.ReferenceAuthorizationPredicate:
-		return fmt.Errorf("unexpected predicate type %q", st.PredicateType)
+	case stType != inTotoStatementV1:
+		return fmt.Errorf("unexpected statement type %q", stType)
+	case predType != gittufx.ReferenceAuthorizationPredicate:
+		return fmt.Errorf("unexpected predicate type %q", predType)
 	case pr.TargetRef != c.TargetRef || pr.FromID != c.Base || pr.TargetID != c.Tree:
 		return fmt.Errorf("approves %s from %.12s to tree %.12s, not this change", pr.TargetRef, pr.FromID, pr.TargetID)
 	case len(st.Subject) != 1 || st.Subject[0].Digest["gitTree"] != c.Tree:
 		return errors.New("subject does not match the approved tree")
 	}
 	return nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // PAE is the DSSE pre-authentication encoding, the bytes actually signed.

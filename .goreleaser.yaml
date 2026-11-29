@@ -1,4 +1,5 @@
-# TODO(#1): add cosign signing and SLSA provenance generation for releases.
+# Binaries and checksums for GitHub releases. Run by .github/workflows/release.yml,
+# which also builds the container image and attests SLSA provenance for both.
 version: 2
 builds:
   - id: shipgate
@@ -7,12 +8,18 @@ builds:
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
       - -s -w
       - -X github.com/hsouf/shipgate/internal/version.Version={{.Version}}
       - -X github.com/hsouf/shipgate/internal/version.Commit={{.Commit}}
-      - -X github.com/hsouf/shipgate/internal/version.Date={{.Date}}
+      - -X github.com/hsouf/shipgate/internal/version.Date={{.CommitDate}}
 archives:
   - formats: [tar.gz]
+    files: [LICENSE, README.md]
 checksum:
   name_template: checksums.txt
+release:
+  prerelease: auto
+changelog:
+  use: github-native

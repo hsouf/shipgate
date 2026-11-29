@@ -29,7 +29,8 @@ may add a merge bot with one HSM-backed key that records RSL entries only after
 verifying hardware-signed author + approver on the exact tree.
 
 ## Spike results
-- #3 gittuf + sk flags: not yet tested with hardware. From reading gittuf
+- #3 gittuf + sk flags: not yet tested with hardware (all other gittuf steps
+  were rehearsed with software keys, see "shipgate init" below). From reading gittuf
   v0.18.0, SSH signatures are verified with hiddeco/sshsig on top of
   golang.org/x/crypto/ssh, which checks the signature but not the
   user-presence or user-verification flags. Until the spike proves otherwise,
@@ -132,3 +133,34 @@ built; the gittuf checks decide whether that commit may ship.
 Known limit: a build workflow at an approved commit can still choose to build
 other code (e.g. check out a ref from an input). Keep release workflows
 building the commit they run on.
+
+## shipgate init (#8)
+No single person can turn the gate on. Rehearsed end to end against gittuf
+v0.18 (software keys) in the release image:
+1. `init propose` (one root holder): `gittuf trust init`, every listed person
+   as root and policy key, root and policy threshold T (min 2), the people,
+   and rule `protect-<branch>` = `git:refs/heads/<branch>` needs A distinct
+   people (min 2). `gittuf policy stage --local-only`, then record branch
+   `shipgate-bootstrap` at the branch tip in the RSL. Push the staging ref,
+   RSL and bootstrap branch atomically.
+2. `init sign` (each other root holder): shows the proposed root holders
+   (`gittuf trust inspect-root`) and rules, refuses the proposer and anyone
+   who isn't a root holder, then `gittuf trust sign`, `gittuf policy sign`,
+   and approves the branch's initial state (`gittuf attest authorize` from
+   the bootstrap branch; the approval is from the zero commit to the tree).
+3. `init apply`: requires a bootstrap approval by someone other than the
+   proposer and the applier, `gittuf policy apply`, records the branch,
+   `gittuf verify-ref` (full) must pass, then pushes and deletes the
+   bootstrap branch.
+
+Findings from the rehearsal:
+- gittuf's remote sync fails while the remote has no RSL, so shipgate runs
+  gittuf with `--local-only` and pushes with git.
+- Full `verify-ref` needs the branch's first RSL entry to satisfy the rule,
+  hence the bootstrap approval. That first entry has no predecessor, so the
+  deploy gate doesn't treat it as deployable; deploy after the first
+  `shipgate merge`.
+- gittuf writes approvals with payload type `application/vnd.gittuf+json` and
+  protobuf field names (`type`, `predicate_type`); shipgate accepts both that
+  and the in-toto JSON names. A real envelope is in
+  internal/change/testdata.
